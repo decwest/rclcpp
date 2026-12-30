@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "rcl_interfaces/srv/get_logger_levels.hpp"
+#include "rcl_interfaces/srv/list_loggers.hpp"
 #include "rcl_interfaces/srv/set_logger_levels.hpp"
 #include "rclcpp/executors.hpp"
 #include "rclcpp/future_return_code.hpp"
@@ -61,6 +62,32 @@ TEST_F(TestLoggerService, check_connect_set_logger_service) {
   auto client = node_->create_client<rcl_interfaces::srv::SetLoggerLevels>(
     "/test/test_logger_service/set_logger_levels");
   ASSERT_TRUE(client->wait_for_service(2s));
+}
+
+TEST_F(TestLoggerService, check_connect_list_loggers_service) {
+  auto client = node_->create_client<rcl_interfaces::srv::ListLoggers>(
+    "/test/test_logger_service/list_loggers");
+  ASSERT_TRUE(client->wait_for_service(2s));
+}
+
+TEST_F(TestLoggerService, test_list_loggers) {
+  auto child = node_->get_logger().get_child("child");
+  // This name is not in the hierarchy of the node's logger.
+  auto other = rclcpp::get_logger("test.test_logger_service_other");
+
+  auto client = node_->create_client<rcl_interfaces::srv::ListLoggers>(
+    "/test/test_logger_service/list_loggers");
+  ASSERT_TRUE(client->wait_for_service(1s));
+  auto request = std::make_shared<rcl_interfaces::srv::ListLoggers::Request>();
+  auto result = client->async_send_request(request);
+  ASSERT_EQ(
+    rclcpp::spin_until_future_complete(node_, result),
+    rclcpp::FutureReturnCode::SUCCESS);
+  std::vector<std::string> expected_names {
+    "test.test_logger_service",
+    "test.test_logger_service.child"
+  };
+  ASSERT_EQ(result.get()->names, expected_names);
 }
 
 TEST_F(TestLoggerService, test_set_and_get_one_logging_level) {

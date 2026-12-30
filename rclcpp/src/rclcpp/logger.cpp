@@ -14,6 +14,7 @@
 
 #include <memory>
 #include <string>
+#include <unordered_set>
 #include <utility>
 
 #include "rcl/error_handling.h"
@@ -29,22 +30,29 @@ namespace rclcpp
 {
 
 static void
-register_logger(const char * name)
+register_logger(const std::string & name)
 {
-  rcutils_ret_t ret = rcutils_logging_register_logger(name);
+  // A registration lasts for the lifetime of the process, so each thread
+  // remembers the names it has registered and does not take the lock of the
+  // registry again for them.
+  thread_local std::unordered_set<std::string> registered_names;
+  if (registered_names.count(name) != 0) {
+    return;
+  }
+  rcutils_ret_t ret = rcutils_logging_register_logger(name.c_str());
   if (ret != RCUTILS_RET_OK) {
     exceptions::throw_from_rcl_error(
       ret, "failed to register logger name", rcutils_get_error_state(), rcutils_reset_error);
   }
+  registered_names.insert(name);
 }
 
 Logger
 get_logger(const std::string & name)
 {
 #if RCLCPP_LOGGING_ENABLED
-  auto logger = rclcpp::Logger(name);
-  register_logger(logger.get_name());
-  return logger;
+  register_logger(name);
+  return rclcpp::Logger(name);
 #else
   (void)name;
   return rclcpp::Logger();
@@ -72,10 +80,12 @@ Logger::get_child(const std::string & suffix)
     return Logger();
   }
 
-  Logger logger(*name_ + RCUTILS_LOGGING_SEPARATOR_STRING + suffix);
-  register_logger(logger.get_name());
-  // Allocate before adding the rosout entry so allocation failure cannot leave it behind.
-  auto pairname = std::make_unique<std::pair<std::string, std::string>>(*name_, suffix);
+  // Register the name before adding the rosout sublogger, so that a failure to
+  // register does not leave the sublogger behind.
+  const std::string name = *name_ + RCUTILS_LOGGING_SEPARATOR_STRING + suffix;
+  register_logger(name);
+  Logger logger(name);
+
   rcl_ret_t rcl_ret = RCL_RET_OK;
   std::shared_ptr<std::recursive_mutex> logging_mutex;
   logging_mutex = get_global_logging_mutex();
@@ -93,7 +103,7 @@ Logger::get_child(const std::string & suffix)
 
   if (RCL_RET_OK == rcl_ret) {
     logger.logger_sublogger_pairname_.reset(
-      pairname.release(),
+      new std::pair<std::string, std::string>({*name_, suffix}),
       [logging_mutex](std::pair<std::string, std::string> * logger_sublogger_pairname_ptr) {
         std::lock_guard<std::recursive_mutex> guard(*logging_mutex);
         rcl_ret_t rcl_ret = rcl_logging_rosout_remove_sublogger(

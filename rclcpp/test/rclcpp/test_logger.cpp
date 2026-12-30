@@ -17,8 +17,10 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "rcutils/env.h"
+#include "rcutils/logging.h"
 
 #include "rclcpp/log_directory.hpp"
 #include "rclcpp/logger.hpp"
@@ -50,6 +52,40 @@ TEST(TestLogger, get_node_logger) {
   logger = rclcpp::get_node_logger(nullptr);
   rcl_reset_error();
   EXPECT_STREQ(logger.get_name(), "rclcpp");
+  rclcpp::shutdown();
+}
+
+static std::vector<std::string>
+get_registered_names(const char * base_logger_name)
+{
+  auto names = rcutils_get_zero_initialized_string_array();
+  EXPECT_EQ(
+    RCUTILS_RET_OK,
+    rcutils_logging_get_logger_names(base_logger_name, rcutils_get_default_allocator(), &names));
+  std::vector<std::string> result(names.data, names.data + names.size);
+  EXPECT_EQ(RCUTILS_RET_OK, rcutils_string_array_fini(&names));
+  return result;
+}
+
+TEST(TestLogger, registered_names) {
+  {
+    rclcpp::Logger logger = rclcpp::get_logger("test_registered_logger");
+    rclcpp::Logger sublogger = logger.get_child("child");
+  }
+  // The names stay registered after the loggers are destroyed.
+  EXPECT_EQ(
+    std::vector<std::string>({"test_registered_logger", "test_registered_logger.child"}),
+    get_registered_names("test_registered_logger"));
+}
+
+TEST(TestLogger, registered_node_logger_name) {
+  rclcpp::init(0, nullptr);
+  {
+    auto node = std::make_shared<rclcpp::Node>(
+      "registered_node", "/ns", rclcpp::NodeOptions().enable_rosout(false));
+  }
+  EXPECT_EQ(
+    std::vector<std::string>({"ns.registered_node"}), get_registered_names("ns.registered_node"));
   rclcpp::shutdown();
 }
 
