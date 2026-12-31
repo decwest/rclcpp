@@ -35,8 +35,10 @@ register_logger(const std::string & name)
   // A registration lasts for the lifetime of the process, so each thread
   // remembers the names it has registered and does not take the lock of the
   // registry again for them.
-  thread_local std::unordered_set<std::string> registered_names;
-  if (registered_names.count(name) != 0) {
+  // The set is never destroyed, so that loggers can still be obtained while
+  // the thread or the process is exiting.
+  thread_local auto * registered_names = new std::unordered_set<std::string>();
+  if (registered_names->count(name) != 0) {
     return;
   }
   rcutils_ret_t ret = rcutils_logging_register_logger(name.c_str());
@@ -44,7 +46,7 @@ register_logger(const std::string & name)
     exceptions::throw_from_rcl_error(
       ret, "failed to register logger name", rcutils_get_error_state(), rcutils_reset_error);
   }
-  registered_names.insert(name);
+  registered_names->insert(name);
 }
 
 Logger
